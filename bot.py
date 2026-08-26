@@ -21,7 +21,7 @@ logging.basicConfig(
 log = logging.getLogger("VpnIrBot")
 
 # ============================================================
-# تنظیمات — مقادیر رو مستقیم همینجا بنویس
+# تنظیمات
 # ============================================================
 TOKEN = "8611627525:AAEgDRKFC7-S6dOpv7tKMI8XLl7aveWgBK8"
 ADMIN_ID = 8356825459
@@ -32,7 +32,7 @@ SUPPORT_ID = "@ad_vpnir"
 OPENROUTER_KEY = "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"
 
 SUPABASE_URL = "https://oeicsokgyrirjiufwjnf.supabase.co"
-SUPABASE_KEY = "sb_secret_FY68ybbvXtMDZbUj-qWWVA_6NDvii2f"  # کلید service_role
+SUPABASE_KEY = "sb_secret_FY68ybbvXtMDZbUj-qWWVA_6NDvii2f"
 
 db = create_client(SUPABASE_URL, SUPABASE_KEY)
 
@@ -56,7 +56,7 @@ def get_bot_username():
     return _bot_username
 
 # ============================================================
-# قیمت‌ها و ثابت‌ها (همه به تومان)
+# قیمت‌ها و ثابت‌ها
 # ============================================================
 FRANCE_PRICE_PER_GB = 6000
 FRANCE_MIN_GB = 5
@@ -91,7 +91,7 @@ VPN_PLAN_CONFIG = {
 }
 
 # ============================================================
-# کمک‌تابع‌های عمومی
+# توابع کمکی
 # ============================================================
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -121,7 +121,7 @@ def get_payment_info(amount):
 """
 
 # ============================================================
-# لایه‌ی دیتابیس (Supabase) — کاربران
+# دیتابیس - کاربران
 # ============================================================
 _user_cache = {}
 
@@ -185,6 +185,13 @@ def create_or_update_user(telegram_id, username, start_payload=None):
         log.error(f"خطا در ایجاد کاربر: {e}")
         return None
 
+def ensure_user_exists(telegram_id, username=None):
+    """اطمینان از وجود کاربر در دیتابیس"""
+    user = get_user(telegram_id, force_refresh=True)
+    if not user:
+        user = create_or_update_user(telegram_id, username)
+    return user
+
 def is_banned(telegram_id):
     u = get_user(telegram_id)
     return bool(u and u.get("is_banned"))
@@ -215,7 +222,7 @@ def adjust_wallet(telegram_id, delta, reason, ref_order_id=None):
         return None
 
 # ============================================================
-# لایه‌ی دیتابیس — کدهای تخفیف
+# دیتابیس - کدهای تخفیف
 # ============================================================
 def check_discount_code(code):
     try:
@@ -246,7 +253,7 @@ def consume_discount_code(code):
         log.error(f"خطا در consume_discount_code: {e}")
 
 # ============================================================
-# لایه‌ی دیتابیس — سفارش‌ها
+# دیتابیس - سفارش‌ها
 # ============================================================
 def create_order(telegram_id, product, base_amount, final_amount, order_type, tracking_prefix,
                   discount_code=None, pay_method="card", gb=None, days=None, plan=None, status="pending"):
@@ -336,9 +343,6 @@ def admin_keyboard():
     keyboard.add("🚫 بن/آنبن کاربر", "🔙 برگشت")
     return keyboard
 
-# ============================================================
-# ادامه کد - کیبوردهای اینلاین
-# ============================================================
 def vpn_keyboard():
     keyboard = InlineKeyboardMarkup(row_width=1)
     keyboard.add(InlineKeyboardButton("🇫🇷 سرور فرانسه (۶,۰۰۰ تومان/گیگ)", callback_data="vpn_buy_france"))
@@ -614,11 +618,17 @@ def check_membership(call):
 @bot.message_handler(func=lambda m: True, content_types=["text"])
 def handle_buttons(message):
     user_id = message.from_user.id
+    
     if is_banned(user_id):
         bot.reply_to(message, "🚫 شما بن هستید.")
         return
     if not is_member(user_id):
         bot.reply_to(message, f"⚠️ اول عضو کانال {CHANNEL_ID} شو.", reply_markup=channel_keyboard())
+        return
+    
+    user = ensure_user_exists(user_id, message.from_user.username)
+    if not user:
+        bot.reply_to(message, "❌ خطا در شناسایی کاربر. لطفاً /start رو بزن.")
         return
 
     is_admin = str(user_id) == str(ADMIN_ID)
@@ -806,7 +816,7 @@ def show_payment_options(chat_id, user_id):
     final_amount = round(base * (100 - percent) / 100)
     cart["final_amount"] = final_amount
 
-    user = get_user(user_id)
+    user = ensure_user_exists(user_id)
     wallet_balance = user["wallet_balance"] if user else 0
     can_use_wallet = wallet_balance >= final_amount
 
@@ -827,7 +837,7 @@ def handle_payment_method(call):
     final_amount = cart["final_amount"]
 
     if call.data == "pay_wallet":
-        user = get_user(user_id)
+        user = ensure_user_exists(user_id)
         if not user or user["wallet_balance"] < final_amount:
             bot.answer_callback_query(call.id, "❌ موجودی کافی نیست.", show_alert=True)
             return
@@ -969,8 +979,11 @@ def get_stars_other(message, count):
 # کیف پول
 # ============================================================
 def show_wallet(chat_id, user_id):
-    user = get_user(user_id)
-    balance = user["wallet_balance"] if user else 0
+    user = ensure_user_exists(user_id)
+    if not user:
+        bot.send_message(chat_id, "❌ خطا در دریافت اطلاعات. لطفاً /start رو بزن.")
+        return
+    balance = user["wallet_balance"]
     keyboard = InlineKeyboardMarkup(row_width=1)
     keyboard.add(InlineKeyboardButton("➕ شارژ کیف پول", callback_data="wallet_topup"))
     bot.send_message(chat_id, f"👛 <b>کیف پول شما</b>\n\n💰 موجودی: {balance:,} تومان", reply_markup=keyboard, parse_mode="HTML")
@@ -1015,15 +1028,23 @@ def get_topup_amount(message):
 # رفرال
 # ============================================================
 def show_referral(chat_id, user_id):
-    user = get_user(user_id)
+    user = ensure_user_exists(user_id)
     if not user:
-        bot.send_message(chat_id, "❌ لطفاً اول /start رو بزن.")
+        bot.send_message(chat_id, "❌ خطا در دریافت اطلاعات. لطفاً /start رو بزن.")
         return
     ref_code = user["referral_code"]
     ref_link = f"https://t.me/{get_bot_username()}?start={ref_code}"
-    referral_count = len(db.table("app_users").select("telegram_id").eq("referred_by", user_id).execute().data)
-    earned_rows = db.table("wallet_transactions").select("amount").eq("telegram_id", user_id).eq("reason", "referral_commission").execute().data
-    total_earned = sum(r["amount"] for r in earned_rows)
+    
+    try:
+        referral_count = len(db.table("app_users").select("telegram_id").eq("referred_by", user_id).execute().data)
+    except:
+        referral_count = 0
+    
+    try:
+        earned_rows = db.table("wallet_transactions").select("amount").eq("telegram_id", user_id).eq("reason", "referral_commission").execute().data
+        total_earned = sum(r["amount"] for r in earned_rows)
+    except:
+        total_earned = 0
 
     bot.send_message(chat_id, f"""
 🎁 <b>سیستم رفرال</b>
@@ -1041,8 +1062,12 @@ def show_referral(chat_id, user_id):
 # پیگیری سفارش‌ها
 # ============================================================
 def show_my_orders(chat_id, user_id):
-    res = db.table("orders").select("*").eq("telegram_id", user_id).order("created_at", desc=True).limit(15).execute()
-    orders = res.data
+    try:
+        res = db.table("orders").select("*").eq("telegram_id", user_id).order("created_at", desc=True).limit(15).execute()
+        orders = res.data
+    except:
+        orders = []
+    
     if not orders:
         bot.send_message(chat_id, "❌ هنوز سفارشی ثبت نکردی.")
         return
@@ -1057,14 +1082,18 @@ def show_my_orders(chat_id, user_id):
 # حساب من
 # ============================================================
 def show_my_account(chat_id, user_id):
-    user = get_user(user_id, force_refresh=True)
+    user = ensure_user_exists(user_id)
     if not user:
-        bot.send_message(chat_id, "❌ لطفاً اول /start رو بزن.")
+        bot.send_message(chat_id, "❌ خطا در دریافت اطلاعات. لطفاً /start رو بزن.")
         return
-
-    orders = db.table("orders").select("id, status").eq("telegram_id", user_id).execute().data
-    orders_count = len(orders)
-    delivered_count = sum(1 for o in orders if o["status"] == "delivered")
+    
+    try:
+        orders = db.table("orders").select("id, status").eq("telegram_id", user_id).execute().data
+        orders_count = len(orders)
+        delivered_count = sum(1 for o in orders if o["status"] == "delivered")
+    except:
+        orders_count = 0
+        delivered_count = 0
 
     join_date = "—"
     if user.get("created_at"):
@@ -1299,18 +1328,27 @@ def reject_order_cb(call):
 # پنل ادمین
 # ============================================================
 def show_pending_orders(chat_id):
-    res = db.table("orders").select("*").eq("status", "pending").order("created_at", desc=True).limit(30).execute()
-    if not res.data:
+    try:
+        res = db.table("orders").select("*").eq("status", "pending").order("created_at", desc=True).limit(30).execute()
+        orders = res.data
+    except:
+        orders = []
+    
+    if not orders:
         bot.send_message(chat_id, "📋 هیچ سفارشی در انتظار نیست.")
         return
     text = "📋 سفارشات در انتظار:\n\n"
-    for o in res.data:
+    for o in orders:
         text += f"🆔 {o['telegram_id']}\n📦 {o['product']}\n💰 {o['final_amount']:,} تومان\n🔖 {o['tracking_code']}\n\n"
     bot.send_message(chat_id, text)
 
 def show_users_list(chat_id):
-    res = db.table("app_users").select("*").order("created_at", desc=True).limit(50).execute()
-    users = res.data
+    try:
+        res = db.table("app_users").select("*").order("created_at", desc=True).limit(50).execute()
+        users = res.data
+    except:
+        users = []
+    
     banned_count = sum(1 for u in users if u["is_banned"])
     text = f"👥 لیست کاربران:\n\n📊 کل (۵۰ نفر آخر): {len(users)}\n🚫 بن‌شده: {banned_count}\n\n"
     for i, u in enumerate(users[:20], 1):
@@ -1320,13 +1358,20 @@ def show_users_list(chat_id):
     bot.send_message(chat_id, text)
 
 def show_stats(chat_id):
-    users_count = len(db.table("app_users").select("telegram_id").execute().data)
-    confirmed_orders = db.table("orders").select("final_amount, type").in_("status", ["confirmed", "delivered"]).execute().data
-    pending_count = len(db.table("orders").select("id").eq("status", "pending").execute().data)
+    try:
+        users_count = len(db.table("app_users").select("telegram_id").execute().data)
+        confirmed_orders = db.table("orders").select("final_amount, type").in_("status", ["confirmed", "delivered"]).execute().data
+        pending_count = len(db.table("orders").select("id").eq("status", "pending").execute().data)
+    except:
+        users_count = 0
+        confirmed_orders = []
+        pending_count = 0
+    
     total_sales = sum(o["final_amount"] for o in confirmed_orders)
     vpn_orders = sum(1 for o in confirmed_orders if o["type"] == "vpn")
     stars_orders = sum(1 for o in confirmed_orders if o["type"] == "stars")
     topup_total = sum(o["final_amount"] for o in confirmed_orders if o["type"] == "wallet_topup")
+    
     bot.send_message(chat_id, f"""
 📊 آمار فروش:
 👥 کل کاربران: {users_count}
@@ -1350,8 +1395,14 @@ def broadcast_message(message):
     if not msg:
         bot.reply_to(message, "❌ پیام خالی.")
         return
-    users = db.table("app_users").select("telegram_id, is_banned").execute().data
-    targets = [u["telegram_id"] for u in users if not u["is_banned"]]
+    
+    try:
+        users = db.table("app_users").select("telegram_id, is_banned").execute().data
+        targets = [u["telegram_id"] for u in users if not u["is_banned"]]
+    except:
+        bot.reply_to(message, "❌ خطا در دریافت لیست کاربران.")
+        return
+    
     status_msg = bot.reply_to(message, f"📨 در حال ارسال به {len(targets)} کاربر...")
     sent, failed = 0, 0
     for uid in targets:
@@ -1395,6 +1446,37 @@ def cb_do_unban(call):
     safe_edit(call.message.chat.id, call.message.message_id, f"✅ کاربر {target} آنبن شد.")
 
 # ============================================================
+# سیستم ارسال کد از سایت (OTP Worker)
+# ============================================================
+def otp_worker():
+    """هر ۳ ثانیه چک می‌کنه که سایت درخواست کد جدید داده یا نه"""
+    while True:
+        try:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            res = db.table("site_link_codes").select("*").eq("delivered", False).eq("used", False).execute()
+            rows = res.data if res.data else []
+            
+            for row in rows:
+                if row["expires_at"] < now_iso:
+                    continue
+                try:
+                    bot.send_message(row["telegram_id"], f"""
+🔐 <b>کد ورود به پنل سایت</b>
+
+کد شما (تا ۱۰ دقیقه معتبره):
+<code>{row['code']}</code>
+
+این کد رو توی سایت {WEBSITE} وارد کن.
+""", parse_mode="HTML")
+                    db.table("site_link_codes").update({"delivered": True}).eq("code", row["code"]).execute()
+                    log.info(f"کد ورود سایت برای کاربر {row['telegram_id']} ارسال شد")
+                except Exception as e:
+                    log.error(f"خطا در ارسال کد OTP به {row['telegram_id']}: {e}")
+        except Exception as e:
+            log.error(f"خطا در OTP Worker: {e}")
+        time.sleep(3)
+
+# ============================================================
 # دستورات ادمین
 # ============================================================
 @bot.message_handler(commands=["addcode"])
@@ -1416,11 +1498,15 @@ def addcode_cmd(message):
     if len(args) > 4 and args[4].isdigit():
         expires_at = (datetime.now(timezone.utc) + timedelta(days=int(args[4]))).isoformat()
 
-    db.table("discount_codes").upsert({
-        "code": code, "percent": percent, "max_uses": max_uses,
-        "expires_at": expires_at, "active": True, "used_count": 0
-    }).execute()
-    bot.reply_to(message, f"✅ کد تخفیف {code} ({percent}٪) ساخته شد.")
+    try:
+        db.table("discount_codes").upsert({
+            "code": code, "percent": percent, "max_uses": max_uses,
+            "expires_at": expires_at, "active": True, "used_count": 0
+        }).execute()
+        bot.reply_to(message, f"✅ کد تخفیف {code} ({percent}٪) ساخته شد.")
+    except Exception as e:
+        log.error(f"خطا در ساخت کد تخفیف: {e}")
+        bot.reply_to(message, "❌ خطا در ساخت کد تخفیف.")
 
 @bot.message_handler(commands=["ban"])
 def ban_cmd(message):
@@ -1452,13 +1538,18 @@ def deliver_cmd(message):
     if len(args) < 2:
         bot.reply_to(message, "❌ استفاده: /deliver TRACKING_CODE")
         return
-    res = db.table("orders").select("*").eq("tracking_code", args[1]).execute()
-    if not res.data:
-        bot.reply_to(message, "❌ کد رهگیری پیدا نشد.")
-        return
-    order = res.data[0]
-    msg = bot.reply_to(message, f"📤 سرور رو برای سفارش {order['tracking_code']} ارسال کن:")
-    bot.register_next_step_handler(msg, send_server_to_user, order["id"], order["telegram_id"])
+    
+    try:
+        res = db.table("orders").select("*").eq("tracking_code", args[1]).execute()
+        if not res.data:
+            bot.reply_to(message, "❌ کد رهگیری پیدا نشد.")
+            return
+        order = res.data[0]
+        msg = bot.reply_to(message, f"📤 سرور رو برای سفارش {order['tracking_code']} ارسال کن:")
+        bot.register_next_step_handler(msg, send_server_to_user, order["id"], order["telegram_id"])
+    except Exception as e:
+        log.error(f"خطا در deliver: {e}")
+        bot.reply_to(message, "❌ خطا در پیدا کردن سفارش.")
 
 # ============================================================
 # برگشت عمومی
@@ -1482,6 +1573,11 @@ if __name__ == "__main__":
     log.info(f"📢 کانال: {CHANNEL_ID}")
     log.info(f"👤 ادمین: {ADMIN_ID}")
     log.info("=" * 50)
+    
+    # استارت ترد ارسال کد از سایت
+    otp_thread = threading.Thread(target=otp_worker, daemon=True)
+    otp_thread.start()
+    log.info("✅ OTP Worker برای ارسال کد از سایت شروع شد.")
 
     while True:
         try:
